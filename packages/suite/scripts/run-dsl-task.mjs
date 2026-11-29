@@ -621,6 +621,11 @@ function runCypress({ input, taskDir, specDir, resultDir, round }) {
     console.error(`[run-dsl-task] Cypress preflight 失败（${preflight.reasonCode}）：${preflight.message || ''}`);
     return 1;
   }
+  // 进程级兜底：必须小于平台 15 分钟杀进程上限，否则 cypress 挂死时 runner
+  // 一起被杀，execution-result.json 永远不产出，任务表现为「挂死」（线上
+  // 73208 批次 154 条失败的根因）。超时后写降级报告（全部 failed），保证
+  // 调度侧永远拿得到结构化结果；用例级超时（host 9min）应先于此触发。
+  const cyRunTimeoutMs = Number(process.env.KEVE_CY_RUN_TIMEOUT || 14 * 60_000);
   const result = spawnSync(cypressBin, [
     'run',
     '--project', taskDir,
@@ -632,9 +637,50 @@ function runCypress({ input, taskDir, specDir, resultDir, round }) {
     cwd: taskDir,
     stdio: 'inherit',
     env,
+    timeout: cyRunTimeoutMs,
+    // SIGTERM 对挂死的 electron 可能无效，直接 SIGKILL 保证 runner 能继续收口
+    killSignal: 'SIGKILL',
   });
-  if (result.error) fail(`Cypress 启动失败: ${result.error.message}`);
-  return result.status ?? 1;
+  if (result.error && result.error.code !== 'ETIMEDOUT') {
+    fail(`Cypress 启动失败: ${result.error.message}`);
+  }
+  // spawnSync 的 timeout 生效时：status=null + signal=SIGTERM(或 KILL) + error.code=ETIMEDOUT。
+  // 此时引擎已被杀，main 流程若拿不到 report-data.json 会直接 fail 退出、不产出
+  // execution-result.json —— 这正是「挂死」线上 154 条的形态。写降级报告保证收口。
+  if (result.status === null) {
+    const why = result.error?.code === 'ETIMEDOUT'
+      ? `超过 ${cyRunTimeoutMs}ms 未退出，已被终止`
+      : `被信号终止（${result.signal}）`;
+    console.error(`[run-dsl-task] Cypress 进程异常退出（${why}），写降级报告后按失败收口`);
+    writeDegradedReportData({ resultDir, cases: input.cases, engine: 'cypress', timeoutMs: cyRunTimeoutMs, signal: result.signal });
+    return 1;
+  }
+  return result.status;
+}
+
+/**
+ * 引擎被强杀（超时/崩溃）且未产出报告时的降级报告：
+ * 全部用例按 failed 记录，让 main 流程照常产出 execution-result.json /
+ * manifest / latest 链接，调度侧拿到的是「结构化失败」而非「无结果挂死」。
+ * 引擎已产出 report-data.json 时不覆盖（真实结果优先）。
+ */
+function writeDegradedReportData({ resultDir, cases, engine, timeoutMs, signal }) {
+  const file = path.join(resultDir, 'report-data.json');
+  if (fs.existsSync(file)) return;
+  const reason = `执行进程超时被终止（${timeoutMs}ms，${signal}）：引擎挂死未产出报告，请结合用例日志定位`;
+  const caseResults = (Array.isArray(cases) ? cases : []).map((item) => ({
+    title: `M_SG${item.stepGroupId}: ${item.name || item.title || ''}`,
+    status: 'failed',
+    error: reason,
+  }));
+  const reportData = {
+    engine,
+    degraded: true,
+    summary: { total: caseResults.length, passed: 0, failed: caseResults.length, skipped: 0 },
+    caseResults,
+  };
+  fs.mkdirSync(resultDir, { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(reportData, null, 2) + '\n', 'utf-8');
 }
 
 export {

@@ -33,9 +33,19 @@ export interface AutSnapshot {
 
 const RUNNER_FRAME_RE = /__cypress|__\//;
 
-/** 判断 frame URL 是否属于 Cypress runner 自身（AUT 诊断采集应跳过） */
+/**
+ * 判断 frame URL 是否属于 Cypress runner 自身（AUT 诊断采集应跳过）。
+ *
+ * 关键：Cypress runner 内部有大量 `about:blank` 占位 iframe（aut-iframe 的
+ * 兄弟节点），它们**不是** AUT。旧实现只按 `RUNNER_FRAME_RE` 过滤，导致
+ * `Page.getFrameTree` 里第一个非 runner frame 常常是 about:blank，被误当
+ * AUT → isolated world 建在空 frame 上 → 所有依赖 DOM 的 evaluate 读到
+ * `location.href === 'about:blank'`、`document.getElementById(...) === null`，
+ * 这是 WRITE_GLOBAL 用例 100% 失败的真正根因（线上 73208 批次）。
+ */
 export function isRunnerFrameUrl(url: string): boolean {
-  return RUNNER_FRAME_RE.test(String(url || ''));
+  const u = String(url || '');
+  return RUNNER_FRAME_RE.test(u) || u === 'about:blank' || u === '';
 }
 
 /** 轮询工具：`fn` 返回 undefined 表示「还没就绪」，继续轮询 */
@@ -77,7 +87,7 @@ export function createCdp(send: CdpSend) {
   /** AUT frame：过滤掉 Cypress runner 自身的 frame */
   async function autFrame(): Promise<CdpFrame> {
     const all = await frames();
-    const hit = all.find((f) => !RUNNER_FRAME_RE.test(f.url));
+    const hit = all.find((f) => !isRunnerFrameUrl(f.url));
     if (!hit) {
       throw new Error(`[cypress-engine] 未找到 AUT frame，现有 frame: ${JSON.stringify(all.map((f) => f.url))}`);
     }

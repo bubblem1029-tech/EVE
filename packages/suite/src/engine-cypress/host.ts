@@ -23,10 +23,47 @@ import { CyAgentPage } from './agent-page.js';
 import { reactLoop } from '../page-agent/agent.js';
 import { emptyRuntimeDiagnostics, mergeRuntimeDiagnostics, buildRuntimeDiagnostics } from '../page-agent/diagnostics.js';
 
-/** 单个用例体允许的最长执行时间（与 Playwright 侧 timeout 对齐） */
+/**
+ * 单个用例体允许的最长执行时间。
+ *
+ * 必须小于平台的 15 分钟进程兜底：超过平台上限时用例还没结束，进程就会被
+ * 平台杀掉，execution-result.json / report-data.json 都不会产出，任务表现为
+ * 「挂死」（线上 73208 批次 154 条失败的根因）。这里默认 9 分钟，失败至少
+ * 能带着报告收场；需要更长用例时经 KEVE_CY_TEST_TIMEOUT 显式放宽。
+ */
 const CY_TEST_TIMEOUT_MS = Number(
-  process.env.KEVE_CY_TEST_TIMEOUT || 1_200_000,
+  process.env.KEVE_CY_TEST_TIMEOUT || 540_000,
 );
+
+/**
+ * 单条 CDP 命令的兜底超时。
+ *
+ * `Cypress.automation('remote:debugger:protocol')` 在页面崩溃 / 渲染进程节流 /
+ * CDP 会话异常时 promise 可能永不 settle —— 因为用例体内部零 cy 命令，没有任何
+ * Cypress 层超时能救回来，整条用例就挂死（含 WRITE_GLOBAL 的用例 100% 失败的
+ * 直接机制）。给每条命令包 Promise.race：超时抛错 → 用例快速失败并产出报告。
+ * 默认 90s（页内最长异步求值 waitForBlockingLoader/pageReady 均为 20s，WRITE_GLOBAL
+ * 的用户 JS 走 adapter.evaluate 的 60s 更紧上限，不会被这里先误杀）。
+ */
+const CY_CDP_SEND_TIMEOUT_MS = Number(
+  process.env.KEVE_CY_CDP_SEND_TIMEOUT || 90_000,
+);
+
+function raceTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const guard = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () =>
+        reject(
+          new Error(
+            `[cypress-engine] CDP 命令 ${label} 超过 ${ms}ms 无响应，按失败处理（可用 KEVE_CY_CDP_SEND_TIMEOUT 调整）`,
+          ),
+        ),
+      ms,
+    );
+  });
+  return Promise.race([p, guard]).finally(() => clearTimeout(timer));
+}
 
 /**
  * Cypress 的运行时对象（`Cypress`）：env / config / automation / currentTest / spec。
@@ -79,8 +116,12 @@ function readInjectedCookies(raw: unknown): any[] {
 }
 
 export function createCypressEngine(bridge = createBridge()): CypressEngine {
-  const send: CdpSend = (command, params) =>
+  const rawSend: CdpSend = (command, params) =>
     cy().automation('remote:debugger:protocol', { command, params: params || {} });
+  // 每条 CDP 命令都有兜底超时：底层 promise 挂起时按错误抛出，
+  // 让 pollUntil 的重试轮询与用例级失败路径能接管，而不是整条用例挂死。
+  const send: CdpSend = (command, params) =>
+    raceTimeout(rawSend(command, params), CY_CDP_SEND_TIMEOUT_MS, command);
   return new CypressEngine(createCdp(send), bridge);
 }
 

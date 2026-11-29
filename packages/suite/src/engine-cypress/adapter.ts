@@ -125,7 +125,7 @@ export class CypressEngine implements EngineAdapter {
    */
   private async ensureReady(): Promise<void> {
     const has = await this.cdp.evaluateInAut<boolean>(
-      'Boolean(window.__keveOpsSource === "v8" && window.__keveNetLogSource === "v1" && window.__keveLocatorSource === "v5")',
+      'Boolean(window.__keveOpsSource === "v9" && window.__keveNetLogSource === "v1" && window.__keveLocatorSource === "v5")',
     ).catch(() => false);
     if (has) return;
     const { locatorSource } = await import('../dsl/locatorSource.js');
@@ -435,7 +435,28 @@ export class CypressEngine implements EngineAdapter {
   }
 
   async evaluate(expression: string): Promise<any> {
-    return await this.ops(`window.__keveOps.evaluate(${JSON.stringify(expression)})`);
+    // WRITE_GLOBAL 的用户 JS 经这里求值（awaitPromise 永等）。用户代码里的
+    // 异步轮询（等元素/等接口）若永不成立，底层 CDP promise 不会自己超时，
+    // 用例会挂到平台 15 分钟兜底被杀。加 60s deadline（可配）把它变成
+    // 可报告的快速失败；引擎级 90s 兜底（host.raceTimeout）之外的第二道闸。
+    const budgetMs = Number(process.env.KEVE_CY_EVALUATE_TIMEOUT || 60_000);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const guard = new Promise<never>((_, reject) => {
+      timer = setTimeout(
+        () =>
+          reject(
+            new Error(
+              `[cypress-engine] evaluate 超过 ${budgetMs}ms 未返回（WRITE_GLOBAL 的 JS 疑似永等），按失败处理（可用 KEVE_CY_EVALUATE_TIMEOUT 调整）`,
+            ),
+          ),
+        budgetMs,
+      );
+    });
+    try {
+      return await Promise.race([this.ops(`window.__keveOps.evaluate(${JSON.stringify(expression)})`), guard]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   async stabilizePage(options: StabilizePageOptions = {}): Promise<StabilizePageResult> {

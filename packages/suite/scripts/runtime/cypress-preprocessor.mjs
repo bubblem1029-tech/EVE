@@ -37,6 +37,10 @@ export async function preprocess(file) {
     define: {
       'process.env.KEVE_ENV': JSON.stringify(process.env.KEVE_ENV || 'test'),
       'process.env.KEVE_CY_TEST_TIMEOUT': JSON.stringify(process.env.KEVE_CY_TEST_TIMEOUT || ''),
+      // 新增超时预算与 host/adapter 引用保持同步：browser bundle 无 process 对象，
+      // 这里不注入的 process.env.* 会在运行期直接 ReferenceError。
+      'process.env.KEVE_CY_CDP_SEND_TIMEOUT': JSON.stringify(process.env.KEVE_CY_CDP_SEND_TIMEOUT || ''),
+      'process.env.KEVE_CY_EVALUATE_TIMEOUT': JSON.stringify(process.env.KEVE_CY_EVALUATE_TIMEOUT || ''),
       'process.env.KEVE_TARGET_URL': JSON.stringify(process.env.KEVE_TARGET_URL || ''),
     },
   });
