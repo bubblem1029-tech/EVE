@@ -25,6 +25,7 @@
 import { test as base, expect, chromium } from '@playwright/test';
 import { sceneGoalsMap, type KeveGoalMeta } from '../core/decorator/keve-registry.js';
 import { reactLoop } from '../page-agent/agent.js';
+import { buildRuntimeDiagnostics, isStaticUrl } from '../page-agent/diagnostics.js';
 import type { ContentItem } from '@kkeve/core/llm';
 import { keveAspect, type GoalContext, type GoalResult } from '../core/decorator/keve-aspect.js';
 import { learnedActions } from '../core/learned-actions.js';
@@ -210,6 +211,38 @@ export const test = base.extend<KeveFixture>({
         specFilePath: testInfo.file,
       };
 
+      // Capture requests even when a deterministic fn skips Agent Re-Act.
+      const goalNetworkRecords: any[] = [];
+      const goalPendingRequests = new Map<any, any>();
+      const onGoalRequest = (request: any) => {
+        const now = Date.now();
+        goalPendingRequests.set(request, {
+          url: request.url(), method: request.method(), at: now,
+          startedAt: now, isStatic: isStaticUrl(request.url()),
+        });
+      };
+      const onGoalResponse = (response: any) => {
+        const record = goalPendingRequests.get(response.request());
+        if (record) record.status = response.status();
+      };
+      const finishGoalRequest = (request: any, error?: string) => {
+        const record = goalPendingRequests.get(request);
+        if (!record) return;
+        goalPendingRequests.delete(request);
+        if (goalNetworkRecords.length < 5000) goalNetworkRecords.push({
+          url: record.url, method: record.method, at: record.at,
+          status: record.status ?? (error ? 0 : null),
+          durationMs: Date.now() - record.startedAt, isStatic: record.isStatic,
+          ...(error ? { error } : {}),
+        });
+      };
+      const onGoalFinished = (request: any) => finishGoalRequest(request);
+      const onGoalFailed = (request: any) => finishGoalRequest(request, request.failure()?.errorText || 'REQUEST_FAILED');
+      page.on('request', onGoalRequest);
+      page.on('response', onGoalResponse);
+      page.on('requestfinished', onGoalFinished);
+      page.on('requestfailed', onGoalFailed);
+
       // Run before aspects
       await keveAspect.runPhase('before', ctx);
 
@@ -272,6 +305,10 @@ export const test = base.extend<KeveFixture>({
         } catch { /* non-critical */ }
       }
 
+      page.off('request', onGoalRequest);
+      page.off('response', onGoalResponse);
+      page.off('requestfinished', onGoalFinished);
+      page.off('requestfailed', onGoalFailed);
       // ── Hand off to agent: agent does Re-Act (OR shortcut to blocked if fnBlocked) ──
       const currentUrl = page.url();
       if (isSsoRedirectUrl(currentUrl)) {
@@ -430,6 +467,7 @@ export const test = base.extend<KeveFixture>({
       // Attach runtime diagnostics for downstream consumers (Playwright side must
       // copy them here because the attachment reads from `result`).
       if (reactResult.diagnostics) (result as any).diagnostics = reactResult.diagnostics;
+      else if (goalNetworkRecords.length) (result as any).diagnostics = buildRuntimeDiagnostics({ networkRecords: goalNetworkRecords });
       recoveredFromFnError = Boolean(fnError && !fnBlocked && reactResult.expectedMet);
       console.log(reactResult.expectedMet
         ? `[keveGoal] ✅ "${options.step}" PASSED`

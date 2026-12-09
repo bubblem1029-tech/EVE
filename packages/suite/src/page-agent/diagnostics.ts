@@ -74,6 +74,8 @@ export interface NetworkDiagnostics {
   http5xx: number;
   slow: number;
   samples: NetworkSample[];
+  /** 全量请求，仅供接口资产归集；报告 UI 仍只展示 samples。 */
+  observed: NetworkSample[];
 }
 
 export interface BrowserSample {
@@ -271,8 +273,15 @@ function buildNetworkDiagnostics(records: RawNetworkRecord[]): { diagnostics: Ne
   let slow = 0;
   let networkMs = 0;
   const samples: NetworkSample[] = [];
+  const observed: NetworkSample[] = [];
 
   for (const record of records) {
+    try {
+      const url = new URL(String(record.url || ''));
+      if (url.protocol !== 'http:' && url.protocol !== 'https:') continue;
+      const host = url.hostname.toLowerCase();
+      if (new Set(['log-sdk.ksapisrv.com', 'techlink.corp.kuaishou.com', 'sso.corp.kuaishou.com', 'feedback.corp.kuaishou.com', 'product-studio.corp.kuaishou.com', 'wlog.kuaishou.com', 'web-trace.ksapisrv.com', 'datalith.corp.kuaishou.com', 'da-radar-plus-api.ksapisrv.com', 'mobile-device-info.corp.kuaishou.com']).has(host)) continue;
+    } catch { /* keep relative/invalid records */ }
     const staticRes = record.isStatic ?? isStaticUrl(record.url);
     const status = record.status;
     const durationMs = safeNumber(record.durationMs, 0);
@@ -290,20 +299,21 @@ function buildNetworkDiagnostics(records: RawNetworkRecord[]): { diagnostics: Ne
 
     // 采样优先级：失败 > 4xx/5xx > 慢请求
     const noteworthy = isFailed || is4xx || is5xx || isSlow;
-    if (!noteworthy) continue;
-    if (samples.length >= DIAGNOSTICS_MAX_NETWORK_SAMPLES) continue;
-    samples.push({
+    const item = {
       url: clipDiagnosticText(record.url, 500),
       method: record.method,
       status: status === undefined ? null : status,
       durationMs: durationMs || undefined,
       error: record.error ? clipDiagnosticText(record.error) : undefined,
       at: record.at,
-    });
+    };
+    if (observed.length < 5000) observed.push(item);
+    if (!noteworthy || samples.length >= DIAGNOSTICS_MAX_NETWORK_SAMPLES) continue;
+    samples.push(item);
   }
 
   return {
-    diagnostics: { total: records.length, failed, http4xx, http5xx, slow, samples },
+    diagnostics: { total: observed.length, failed, http4xx, http5xx, slow, samples, observed },
     networkMs,
   };
 }
@@ -433,6 +443,7 @@ export function mergeRuntimeDiagnostics(items: Array<RuntimeDiagnostics | undefi
 
   const browserSamples: BrowserSample[] = [];
   const networkSamples: NetworkSample[] = [];
+  const networkObserved: NetworkSample[] = [];
   const riskReasons: string[] = [];
   let totalMs = 0;
   let aiReasoningMs = 0;
@@ -505,6 +516,9 @@ export function mergeRuntimeDiagnostics(items: Array<RuntimeDiagnostics | undefi
     for (const sample of item.network.samples) {
       if (networkSamples.length < DIAGNOSTICS_MAX_NETWORK_SAMPLES) networkSamples.push(sample);
     }
+    for (const request of item.network.observed || []) {
+      if (networkObserved.length < 5000) networkObserved.push(request);
+    }
 
     retries += item.quality.retries;
     recoveries += item.quality.recoveries;
@@ -525,7 +539,7 @@ export function mergeRuntimeDiagnostics(items: Array<RuntimeDiagnostics | undefi
       cachedTokens: cachedTokens || undefined,
       reasoningTokens: reasoningTokens || undefined,
     },
-    network: { total: networkTotal, failed: networkFailed, http4xx, http5xx, slow, samples: networkSamples },
+    network: { total: networkTotal, failed: networkFailed, http4xx, http5xx, slow, samples: networkSamples, observed: networkObserved },
     browser: { consoleErrors, consoleWarnings, pageErrors, uncaughtExceptions, samples: browserSamples },
     quality: { retries, recoveries, repeatedActionCount, verdictConflict, riskReasons },
   };

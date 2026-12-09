@@ -44,7 +44,7 @@ export default defineConfig({
     viewport: { width: 2560, height: 1440 },
     trace: 'off',
     screenshot: 'off',
-    video: 'on',
+    video: process.env.KEVE_RECORD_VIDEO === '1' ? 'on' : 'off',
     actionTimeout: 10000,
   },
   outputDir: path.join(resultDir, 'test-results'),

@@ -24,7 +24,7 @@ export default {
     ...(targetUrl ? { baseUrl: targetUrl } : {}),
     specPattern: 'specs/**/*.spec.ts',
     supportFile: false,
-    video: true,
+    video: process.env.KEVE_RECORD_VIDEO === '1',
     videosFolder: path.join(resultDir, 'videos'),
     screenshotsFolder: path.join(resultDir, 'screenshots'),
     downloadsFolder: path.join(resultDir, 'downloads'),

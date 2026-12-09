@@ -19,7 +19,7 @@ import * as path from 'node:path';
 import * as os from 'node:os';
 import { resolveBrowserCacheDir } from '../core/browserCache.js';
 import { buildCaseIdentity, type CaseGroupNode } from '../core/case-identity.js';
-import { toDecorator, stepExpectedText, type DslStep, type DslVariableRow } from '../dsl/index.js';
+import { toDecorator, stepExpectedText, type DslStep, type DslVariableRow, type ToDecoratorOptions } from '../dsl/index.js';
 export { runEnginePreflight, type EnginePreflightOptions, type PreflightCheck, type PreflightResult } from './preflight.js';
 
 export type ExecutionEngine = 'cypress' | 'playwright';
@@ -154,6 +154,8 @@ export interface CaseInput {
   accountInfo?: { accountInfo?: { name?: string; password?: string }; name?: string; password?: string } | null;
   /** 用例库目录链：根 → 直接父分组 */
   groupChain?: CaseGroupNode[];
+  /** 执行生命周期：声明式前置 / 脚本前置校验 / 后置清理（dslList 内的软前置用 lifecycle.soft 标记） */
+  lifecycle?: ToDecoratorOptions['lifecycle'];
 }
 
 export interface ProjectCasesOptions {
@@ -278,6 +280,7 @@ export function projectCasesToSpecs({
       account,
       ssoInject,
       importFrom,
+      lifecycle: item.lifecycle,
     });
 
     const fileName = `sg${stepGroupId}.spec.ts`;

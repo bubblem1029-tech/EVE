@@ -12,6 +12,7 @@
 
 export {
   toDecorator,
+  toPlaywrightUiSpec,
   stepExpectedText,
   type DslHop,
   type DslValue,

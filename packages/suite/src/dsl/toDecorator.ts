@@ -76,6 +76,11 @@ export interface DslStep {
   /** MOVE_ELEMENT 等算子的嵌套子动作（如 hover 行后点击「更多」） */
   children?: Array<Record<string, any>>;
   urlPart?: string;
+  /**
+   * 生命周期标记（由平台装载器合成）：
+   *   - phase=precondition 且 soft=true：前置条件失败策略为「跳过」，未满足时 skip 整个场景而非 fail
+   */
+  lifecycle?: { phase?: 'precondition' | 'teardown'; soft?: boolean };
 }
 
 /** 变量表行（按环境列取值） */
@@ -102,6 +107,20 @@ export interface ToDecoratorOptions {
   ssoInject?: boolean;
   /** import 来源，默认 @kkeve/suite/keve-test */
   importFrom?: string;
+  /** Playwright UI 模式：生成标准 test.describe/test 外壳，执行体保持不变。 */
+  ui?: boolean;
+  /**
+   * 用例执行生命周期（平台 stepGroup.extraInfo.lifecycle 投影）：
+   *   - preconditionText：声明式前置，只写进元数据供报告展示
+   *   - beforeScripts：脚本前置校验，表达式求值为 `(ctx) => boolean | Promise<boolean>`，
+   *     返回 false / 抛错 → 场景 skip（blocked）。仅在支持 before 钩子的引擎生效
+   *   - teardownScripts：后置清理脚本，`(ctx) => Promise<void>`，在 finally 中逐条执行，失败只告警
+   */
+  lifecycle?: {
+    preconditionText?: string[];
+    beforeScripts?: string[];
+    teardownScripts?: string[];
+  };
 }
 
 // ─── 生成入口 ────────────────────────────────────────────────────────
@@ -109,6 +128,10 @@ export interface ToDecoratorOptions {
 /** 生成装饰器脚本源码（UTF-8 文本） */
 export function toDecorator(options: ToDecoratorOptions): string {
   const { stepGroupId, caseName, dslList, env, account } = options;
+  const lifecycle = options.lifecycle || {};
+  const hasSoftPrecondition = dslList.some((step) => step?.lifecycle?.soft);
+  const hasTeardown = !!(lifecycle.teardownScripts && lifecycle.teardownScripts.length);
+  const sceneOptions = buildSceneOptions(lifecycle);
   // 先扫一遍 WRITE_GLOBAL，收集本场景声明的运行时变量名（合法标识符才提升）
   const runtimeVars = collectWriteGlobalVars(dslList);
   const ctx: RenderCtx = {
@@ -137,8 +160,15 @@ export function toDecorator(options: ToDecoratorOptions): string {
   L('');
   L(`@keveModel('M_SG${stepGroupId}', ${q(caseName)})`);
   L(`export class Model_SG${stepGroupId} {`);
-  L(`  @keveScene('S${stepGroupId}', ${q(`${caseName}（源 DSL 转译）`)})`);
-  L(`  static async scene_SG${stepGroupId}({ engine, keveGoal }: any) {`);
+  L(`  @keveScene('S${stepGroupId}', ${q(`${caseName}（源 DSL 转译）`)}${sceneOptions ? `, ${sceneOptions}` : ''})`);
+  L(`  static async scene_SG${stepGroupId}({ engine, keveGoal, testInfo }: any) {`);
+  if (hasSoftPrecondition) {
+    L(`    // 软前置条件未满足：Playwright 下 skip 整个场景（blocked）；无 testInfo 的引擎退化为抛错`);
+    L(`    const __skipScene = (reason: string) => {`);
+    L(`      if (typeof testInfo?.skip === 'function') testInfo.skip(true, reason);`);
+    L(`      else throw new Error(reason);`);
+    L(`    };`);
+  }
   if (runtimeVars.size) {
     // WRITE_GLOBAL 变量提升：顶部声明、原位赋值。声明放在场景函数作用域，
     // 保证跨步骤读写的顺序语义与「先写后读」一致，且同一变量只求值一次。
@@ -146,6 +176,7 @@ export function toDecorator(options: ToDecoratorOptions): string {
     for (const name of [...runtimeVars].sort()) L(`    let ${name}: any;`);
   }
 
+  const bodyStart = lines.length;
   for (let i = 0; i < dslList.length; i++) {
     const d = dslList[i];
     const op = String(d?.operation || '');
@@ -155,7 +186,8 @@ export function toDecorator(options: ToDecoratorOptions): string {
     if (op === 'OPEN_PAGE') {
       let j = i + 1;
       const gates: DslStep[] = [];
-      while (j < dslList.length && String(dslList[j]?.operation || '') === 'WAIT_RESPONSE') {
+      // 软前置条件的接口校验不能并入导航就绪门，否则会被当作硬失败
+      while (j < dslList.length && String(dslList[j]?.operation || '') === 'WAIT_RESPONSE' && !dslList[j]?.lifecycle?.soft) {
         gates.push(dslList[j++]);
       }
       if (gates.length) {
@@ -166,14 +198,101 @@ export function toDecorator(options: ToDecoratorOptions): string {
       }
     }
 
-    const seg = renderStep(d, ctx);
+    const seg = d?.lifecycle?.soft
+      ? wrapSoftPrecondition(renderStep(d, ctx), String(d.text || '前置条件'))
+      : renderStep(d, ctx);
     if (seg.length) appendBlock(lines, seg);
   }
 
+  if (hasTeardown) {
+    wrapBodyWithTeardown(lines, bodyStart, lifecycle.teardownScripts || [], env);
+  }
   L(`  }`);
   L(`}`);
   L('');
-  return lines.join('\n');
+  const decorator = lines.join('\n');
+  return options.ui ? toPlaywrightUiSpec(decorator) : decorator;
+}
+
+/**
+ * 将统一生成的 decorator 脚本投影为 Playwright UI 可直接识别的 spec。
+ * 只替换测试注册外壳，不改写 DSL 执行体。
+ */
+export function toPlaywrightUiSpec(code: string): string {
+  const match = code.match(
+    /@keveModel\(\s*([\s\S]*?)\s*\)\s*export\s+class\s+[A-Za-z_$][\w$]*\s*\{\s*@keveScene\(\s*([\s\S]*?)\s*\)\s*static\s+async\s+[A-Za-z_$][\w$]*\s*\(\s*\{\s*engine\s*,\s*keveGoal(?:\s*,\s*testInfo)?\s*\}\s*:\s*any\s*\)\s*\{/,
+  );
+  if (!match) throw new Error('无法将 decorator 脚本转换为 Playwright UI spec');
+  const closing = /\n\s*}\s*\n\s*}\s*\n?\s*$/.exec(code);
+  if (!closing || closing.index < match.index + match[0].length) {
+    throw new Error('无法定位 decorator 场景执行体结束位置');
+  }
+  const title = (args: string) => {
+    const comma = args.indexOf(',');
+    return comma < 0 ? args.trim() : `${args.slice(0, comma).trim()} + ': ' + ${args.slice(comma + 1).trim()}`;
+  };
+  const header = code.slice(0, match.index).replace(
+    /import\s+\{\s*keveModel\s*,\s*keveScene\s*\}\s+from\s+['"][^'"]+['"];?/,
+    "import { test } from '@kkeve/suite/keve-test';",
+  );
+  const body = code.slice(match.index + match[0].length, closing.index);
+  return [header, `test.describe(${title(match[1])}, () => {`, `  test(${title(match[2])}, async ({ engine, keveGoal, testInfo }: any) => {`, body, '  });', '});', ''].join('\n');
+}
+
+/** 软前置条件：整段 keveGoal 包进 try/catch，任何失败都视为「未满足」并 skip 场景 */
+function wrapSoftPrecondition(seg: string[], label: string): string[] {
+  const reason = q(`前置条件未满足：${label}`);
+  return [
+    `{`,
+    `  let __preMet = true;`,
+    `  try {`,
+    ...seg.map((line) => `  ${line}`),
+    `  } catch (__e: any) {`,
+    `    __preMet = false;`,
+    `    console.warn(${q(`[前置条件] ${label} 未满足：`)} + String(__e?.message || __e));`,
+    `  }`,
+    `  if (!__preMet) __skipScene(${reason});`,
+    `}`,
+  ];
+}
+
+/** 后置清理：场景体整体包进 try/finally，无论成败都执行，单条失败只告警 */
+function wrapBodyWithTeardown(lines: string[], bodyStart: number, scripts: string[], env: string): void {
+  const body = lines.splice(bodyStart).map((line) => `  ${line}`);
+  lines.push(`    try {`);
+  lines.push(...body);
+  lines.push(`    } finally {`);
+  lines.push(`      // 后置清理：失败只告警，不影响用例结论`);
+  lines.push(`      const __ctx = { env: ${q(env)}, fetch: (globalThis as any).fetch?.bind(globalThis) };`);
+  for (const script of scripts) {
+    lines.push(`      try {`);
+    lines.push(`        await (new Function('ctx', ${q(`return (${script})(ctx)`)}))(__ctx);`);
+    lines.push(`      } catch (__e: any) {`);
+    lines.push(`        console.error(${q('[后置清理] 执行失败：')} + String(__e?.message || __e));`);
+    lines.push(`      }`);
+  }
+  lines.push(`    }`);
+}
+
+/** @keveScene 第三个参数：声明式前置 + 脚本前置校验（清理走 finally，不用 afterHook） */
+function buildSceneOptions(lifecycle: NonNullable<ToDecoratorOptions['lifecycle']>): string {
+  const parts: string[] = [];
+  if (lifecycle.preconditionText?.length) {
+    parts.push(`precondition: [${lifecycle.preconditionText.map((text) => q(text)).join(', ')}]`);
+  }
+  if (lifecycle.beforeScripts?.length) {
+    const calls = lifecycle.beforeScripts.map((script) =>
+      `      if (!(await (new Function('ctx', ${q(`return (${script})(ctx)`)}))({ fetch: (globalThis as any).fetch?.bind(globalThis) }))) return false;`,
+    ).join('\n');
+    parts.push([
+      `before: async () => {`,
+      `      console.log('[前置条件] 执行脚本校验');`,
+      calls,
+      `      return true;`,
+      `    }`,
+    ].join('\n'));
+  }
+  return parts.length ? `{ ${parts.join(', ')} }` : '';
 }
 
 function appendBlock(lines: string[], seg: string[]): void {

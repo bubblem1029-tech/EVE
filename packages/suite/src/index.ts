@@ -60,7 +60,7 @@ export { ComponentStrategyRegistry } from './core/component-strategy-registry.js
 export { createComponentStrategyPlan, componentPlanFromRefs } from './core/component-plan.js';
 export { CypressComponentRuntime, createCypressComponentOps, type CypressComponentOps } from './engine-cypress/componentRuntime.js';
 export { PlaywrightEngine, createEngine, type EngineAdapter } from './engine-playwright/engineAdapter.js';
-export { toDecorator, generateDecoratorSpec, type ToDecoratorOptions, type DslStep, type DslExpectation } from './dsl/index.js';
+export { toDecorator, toPlaywrightUiSpec, generateDecoratorSpec, type ToDecoratorOptions, type DslStep, type DslExpectation } from './dsl/index.js';
 
 // ─── SSO Cookie 类型（登录 + 缓存在 eve-backend，suite 侧仅注入）──────
 export type { SsoCookie } from './core/sso-cookie.js';
