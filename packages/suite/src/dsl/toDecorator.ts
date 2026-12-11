@@ -205,7 +205,7 @@ export function toDecorator(options: ToDecoratorOptions): string {
   }
 
   if (hasTeardown) {
-    wrapBodyWithTeardown(lines, bodyStart, lifecycle.teardownScripts || [], env);
+    wrapBodyWithTeardown(lines, bodyStart, lifecycle.teardownScripts || [], env, runtimeVars);
   }
   L(`  }`);
   L(`}`);
@@ -257,13 +257,34 @@ function wrapSoftPrecondition(seg: string[], label: string): string[] {
 }
 
 /** 后置清理：场景体整体包进 try/finally，无论成败都执行，单条失败只告警 */
-function wrapBodyWithTeardown(lines: string[], bodyStart: number, scripts: string[], env: string): void {
+function wrapBodyWithTeardown(
+  lines: string[],
+  bodyStart: number,
+  scripts: string[],
+  env: string,
+  runtimeVars: ReadonlySet<string>,
+): void {
   const body = lines.splice(bodyStart).map((line) => `  ${line}`);
   lines.push(`    try {`);
   lines.push(...body);
   lines.push(`    } finally {`);
   lines.push(`      // 后置清理：失败只告警，不影响用例结论`);
-  lines.push(`      const __ctx = { env: ${q(env)}, fetch: (globalThis as any).fetch?.bind(globalThis) };`);
+  const variables = [...runtimeVars].sort().map((name) => `[${q(name)}]: ${name}`).join(', ');
+  lines.push(`      const __ctx = {`);
+  lines.push(`        env: ${q(env)},`);
+  lines.push(`        fetch: (globalThis as any).fetch?.bind(globalThis),`);
+  lines.push(`        variables: Object.freeze({ ${variables} }),`);
+  lines.push(`        browserFetch: async (path: string, options: { method?: string; json?: unknown; origin?: string } = {}) => {`);
+  lines.push(`          const request = JSON.stringify({ path, method: options.method, json: options.json, origin: options.origin });`);
+  lines.push(`          return engine.evaluate('(async ({ path, method, json, origin }) => {' +`);
+  lines.push(`            'const url = new URL(path, location.origin);' +`);
+  lines.push(`            'if ((origin && origin !== location.origin) || url.origin !== location.origin || typeof path !== "string" || !path.startsWith("/")) throw new Error("Cleanup requires a same-origin API path");' +`);
+  lines.push(`            'const response = await fetch(url.href, { method, credentials: "same-origin", redirect: "error", ' +`);
+  lines.push(`            '...(json === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(json) }) });' +`);
+  lines.push(`            'return { ok: response.ok, status: response.status, body: await response.text() };' +`);
+  lines.push(`            '})(' + request + ')');`);
+  lines.push(`        },`);
+  lines.push(`      };`);
   for (const script of scripts) {
     lines.push(`      try {`);
     lines.push(`        await (new Function('ctx', ${q(`return (${script})(ctx)`)}))(__ctx);`);

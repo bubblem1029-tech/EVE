@@ -53,6 +53,19 @@ describe('toDecorator lifecycle', () => {
     expect(code).toContain('[后置清理] 执行失败：');
   });
 
+  it('后置清理可读取场景变量并通过浏览器发送同源请求', () => {
+    const code = render([{
+      operation: 'WRITE_GLOBAL',
+      text: '保存本次创建的数据集 ID',
+      context: [{ type: 'javascript', value: '123' }],
+      value: { type: 'CUSTOM', value: 'createdDatasetId' },
+    }], { teardownScripts: ['async (ctx) => { await ctx.browserFetch("/cleanup/" + ctx.variables.createdDatasetId); }'] });
+    expect(code.indexOf('let createdDatasetId')).toBeLessThan(code.indexOf('    try {'));
+    expect(code).toContain('variables: Object.freeze({ ["createdDatasetId"]: createdDatasetId })');
+    expect(code).toContain('credentials: "same-origin", redirect: "error"');
+    expect(code).toContain('url.origin !== location.origin');
+  });
+
   it('声明式前置与脚本前置校验进入 @keveScene 选项', () => {
     const code = render([openPage], {
       preconditionText: ['已登录'],
