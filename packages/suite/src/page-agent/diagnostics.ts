@@ -347,7 +347,7 @@ function buildNetworkDiagnostics(records: RawNetworkRecord[]): { diagnostics: Ne
     // 采样优先级：失败 > 4xx/5xx > 慢请求
     const noteworthy = isFailed || is4xx || is5xx || isSlow;
     const item = {
-      url: clipDiagnosticText(record.url, 500),
+      url: clipDiagnosticText(String(record.url || '').split(/[?#]/, 1)[0], 500),
       querySample: record.querySample || requestQuerySample(record.url),
       bodySample: record.bodySample || '',
       contentType: record.contentType || '',
