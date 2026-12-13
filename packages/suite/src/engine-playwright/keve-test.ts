@@ -25,7 +25,7 @@
 import { test as base, expect, chromium } from '@playwright/test';
 import { sceneGoalsMap, type KeveGoalMeta } from '../core/decorator/keve-registry.js';
 import { reactLoop } from '../page-agent/agent.js';
-import { buildRuntimeDiagnostics, isStaticUrl } from '../page-agent/diagnostics.js';
+import { buildRuntimeDiagnostics, isStaticUrl, requestSample } from '../page-agent/diagnostics.js';
 import type { ContentItem } from '@kkeve/core/llm';
 import { keveAspect, type GoalContext, type GoalResult } from '../core/decorator/keve-aspect.js';
 import { learnedActions } from '../core/learned-actions.js';
@@ -218,12 +218,16 @@ export const test = base.extend<KeveFixture>({
         const now = Date.now();
         goalPendingRequests.set(request, {
           url: request.url(), method: request.method(), at: now,
+          ...requestSample(request),
           startedAt: now, isStatic: isStaticUrl(request.url()),
         });
       };
       const onGoalResponse = (response: any) => {
         const record = goalPendingRequests.get(response.request());
-        if (record) record.status = response.status();
+        if (record) {
+          record.status = response.status();
+          record.responseContentType = String(response.headers()?.['content-type'] || '').split(';')[0].trim().toLowerCase();
+        }
       };
       const finishGoalRequest = (request: any, error?: string) => {
         const record = goalPendingRequests.get(request);
@@ -231,6 +235,8 @@ export const test = base.extend<KeveFixture>({
         goalPendingRequests.delete(request);
         if (goalNetworkRecords.length < 5000) goalNetworkRecords.push({
           url: record.url, method: record.method, at: record.at,
+          querySample: record.querySample, bodySample: record.bodySample,
+          contentType: record.contentType, responseContentType: record.responseContentType,
           status: record.status ?? (error ? 0 : null),
           durationMs: Date.now() - record.startedAt, isStatic: record.isStatic,
           ...(error ? { error } : {}),

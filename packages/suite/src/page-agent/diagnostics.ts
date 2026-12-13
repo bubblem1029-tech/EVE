@@ -65,6 +65,10 @@ export interface NetworkSample {
   error?: string;
   /** 采样时刻（epoch ms） */
   at?: number;
+  querySample?: string;
+  bodySample?: string;
+  contentType?: string;
+  responseContentType?: string;
 }
 
 export interface NetworkDiagnostics {
@@ -141,6 +145,45 @@ export function clipDiagnosticText(text: unknown, max = DIAGNOSTICS_MAX_TEXT_LEN
   return s.length > max ? `${s.slice(0, max)}…` : s;
 }
 
+const SECRET_KEY = /password|passwd|token|cookie|authorization|secret|api[_-]?key|session|credential|ticket|csrf|phone|mobile|email/i;
+export function requestQuerySample(rawUrl: unknown): string {
+  try {
+    const params = new URLSearchParams();
+    new URL(String(rawUrl || '')).searchParams.forEach((value, key) =>
+      params.append(key, SECRET_KEY.test(key) ? '[REDACTED]' : value));
+    const result = params.toString();
+    return result.length <= 2048 ? result : '';
+  } catch { return ''; }
+}
+export function requestSample(request: { url(): string; headers?(): Record<string, string>; postData?(): string | null }):
+  Pick<RawNetworkRecord, 'querySample' | 'bodySample' | 'contentType'> {
+  const querySample = requestQuerySample(request.url());
+  const contentType = String(request.headers?.()?.['content-type'] || '').split(';')[0].trim().toLowerCase();
+  const body = String(request.postData?.() || '');
+  let bodySample = '';
+  if (body && body.length <= 8192 && !/[\x00-\x08\x0e-\x1f]/.test(body)) {
+    if (contentType === 'application/json' || contentType.endsWith('+json')) {
+      try {
+        const scrub = (value: any): any => {
+          if (Array.isArray(value)) return value.map(scrub);
+          if (value && typeof value === 'object') {
+            const result: Record<string, any> = Object.create(null);
+            Object.keys(value).forEach(key => { result[key] = SECRET_KEY.test(key) ? '[REDACTED]' : scrub(value[key]); });
+            return result;
+          }
+          return value;
+        };
+        bodySample = JSON.stringify(scrub(JSON.parse(body)));
+      } catch { /* invalid JSON is not a reusable sample */ }
+    } else if (contentType === 'application/x-www-form-urlencoded') {
+      const safe = new URLSearchParams();
+      new URLSearchParams(body).forEach((value, key) => safe.append(key, SECRET_KEY.test(key) ? '[REDACTED]' : value));
+      bodySample = safe.toString();
+    }
+  }
+  return { querySample, bodySample, contentType };
+}
+
 // ─── 原始输入 ────────────────────────────────────────────────────────
 
 export interface RawConsoleRecord {
@@ -158,6 +201,10 @@ export interface RawNetworkRecord {
   error?: string;
   at?: number;
   isStatic?: boolean;
+  querySample?: string;
+  bodySample?: string;
+  contentType?: string;
+  responseContentType?: string;
 }
 
 export interface RawActionRecord {
@@ -301,6 +348,10 @@ function buildNetworkDiagnostics(records: RawNetworkRecord[]): { diagnostics: Ne
     const noteworthy = isFailed || is4xx || is5xx || isSlow;
     const item = {
       url: clipDiagnosticText(record.url, 500),
+      querySample: record.querySample || requestQuerySample(record.url),
+      bodySample: record.bodySample || '',
+      contentType: record.contentType || '',
+      responseContentType: record.responseContentType || '',
       method: record.method,
       status: status === undefined ? null : status,
       durationMs: durationMs || undefined,
