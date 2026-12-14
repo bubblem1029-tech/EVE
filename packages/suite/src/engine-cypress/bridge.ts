@@ -647,12 +647,12 @@ export async function setupKeveBridge(on: any, config: any): Promise<any> {
           const result = payload.create
             ? createBaseline(String(payload.key), png, { threshold: payload.threshold, sourceUrl: payload.sourceUrl })
             : compareWithBaseline(String(payload.key), png, {
-                threshold: payload.threshold,
-                mask: payload.mask,
-                baselineMode: payload.baselineMode,
-                lastRunThreshold: payload.lastRunThreshold,
-                configHash: payload.configHash,
-              });
+              threshold: payload.threshold,
+              mask: payload.mask,
+              baselineMode: payload.baselineMode,
+              lastRunThreshold: payload.lastRunThreshold,
+              configHash: payload.configHash,
+            });
           return { ok: true, result };
         } catch (err: any) {
           if (err instanceof ScreenshotDiffError) {
@@ -796,6 +796,7 @@ export async function setupKeveBridge(on: any, config: any): Promise<any> {
     // host.ts 依赖 cy.env('KEVE_SSO_COOKIES') 通过 CDP 注入 cookie。
     // 仅在 process.env 里存在而不放进 config.env，浏览器侧读不到 → 用例必然掉进 SSO 登录页。
     'KEVE_SSO_COOKIES',
+    'KEVE_SSO_MODE',
     'KEVE_IDENTITY_SSO_COOKIES',
   ]) {
     const value = process.env[name];

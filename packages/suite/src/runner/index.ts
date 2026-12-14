@@ -79,6 +79,7 @@ export interface BuildExecEnvOptions {
     env?: string;
     targetUrl?: string;
     baselineDir?: string;
+    ssoInject?: boolean;
     ssoCookiesJson?: string;
     ssoUserAgent?: string;
     identitySsoCookies?: Record<string, string>;
@@ -122,6 +123,7 @@ export function buildExecEnv({
     KEVE_ROUND: String(round),
     KEVE_ENV: input.env || 'test',
     KEVE_TARGET_URL: input.targetUrl || '',
+    KEVE_SSO_MODE: input.ssoInject === false ? 'off' : 'required',
     KEVE_STORAGE_STATE: path.join(taskDir, '.auth', 'storage-state.json'),
     KEVE_BROWSER_CACHE_DIR: resolveBrowserCacheDir(),
     // Screenshot baselines are cross-run state. Keeping them under the task
@@ -131,7 +133,8 @@ export function buildExecEnv({
       || process.env.KEVE_BASELINE_DIR
       || path.join(os.homedir(), '.keve', 'baselines'),
     // 任务入参优先，环境变量仅作为本地调试兜底，避免父进程残留登录态覆盖任务账号。
-    KEVE_SSO_COOKIES: input.ssoCookiesJson || process.env.KEVE_SSO_COOKIES || '[]',
+    KEVE_SSO_COOKIES: input.ssoInject === false ? '[]' : input.ssoCookiesJson || process.env.KEVE_SSO_COOKIES || '[]',
+    KEVE_SSO_COOKIES_FILE: input.ssoInject === false ? '' : process.env.KEVE_SSO_COOKIES_FILE,
     KEVE_SSO_USER_AGENT: input.ssoUserAgent || process.env.KEVE_SSO_USER_AGENT || '',
     KEVE_IDENTITY_SSO_COOKIES: JSON.stringify(input.identitySsoCookies || {})
       || process.env.KEVE_IDENTITY_SSO_COOKIES

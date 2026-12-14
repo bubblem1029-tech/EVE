@@ -23,9 +23,11 @@ const suiteKeveReport = path.join(suiteRoot, 'dist', 'engine-playwright', 'keve-
 const taskDir = process.env.KEVE_TASK_DIR || path.resolve(suiteRoot, '.keve', 'default');
 const resultDir = process.env.KEVE_RESULT_DIR || path.join(taskDir, 'reports', 'round-latest');
 
+const ssoEnabled = process.env.KEVE_SSO_MODE !== 'off';
+
 export default defineConfig({
   testDir: path.join(taskDir, 'specs'),
-  globalSetup: suiteGlobalSetup,
+  ...(ssoEnabled ? { globalSetup: suiteGlobalSetup } : {}),
   fullyParallel: false,
   workers: 1,
   retries: 0,
@@ -40,7 +42,7 @@ export default defineConfig({
   ],
   use: {
     baseURL: process.env.KEVE_TARGET_URL || '',
-    storageState: process.env.KEVE_STORAGE_STATE,
+    ...(ssoEnabled ? { storageState: process.env.KEVE_STORAGE_STATE } : {}),
     viewport: { width: 2560, height: 1440 },
     trace: 'off',
     screenshot: 'off',

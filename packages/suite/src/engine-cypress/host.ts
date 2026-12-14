@@ -436,10 +436,16 @@ export function installCypressHost(): KeveHost {
         };
 
         const cookieChain = typeof cyChain().env === 'function'
-          ? cyChain().env(['KEVE_SSO_COOKIES'], { log: false })
-          : cyChain().then(() => ({ KEVE_SSO_COOKIES: cy().env?.('KEVE_SSO_COOKIES') }));
+          ? cyChain().env(['KEVE_SSO_COOKIES', 'KEVE_SSO_MODE'], { log: false })
+          : cyChain().then(() => ({
+              KEVE_SSO_COOKIES: cy().env?.('KEVE_SSO_COOKIES'),
+              KEVE_SSO_MODE: cy().env?.('KEVE_SSO_MODE'),
+            }));
         return cookieChain
-          .then({ timeout: CY_TEST_TIMEOUT_MS }, (values: Record<string, unknown>) => injectCookiesBeforeVisit(values.KEVE_SSO_COOKIES))
+          .then({ timeout: CY_TEST_TIMEOUT_MS }, (values: Record<string, unknown>) => {
+            if (values.KEVE_SSO_MODE === 'off') return;
+            return injectCookiesBeforeVisit(values.KEVE_SSO_COOKIES);
+          })
           /**
            * 唯一的 cy 命令：把 AUT iframe 建起来（CDP 通道依赖它）。
            *
