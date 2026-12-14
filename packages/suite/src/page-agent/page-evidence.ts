@@ -66,7 +66,9 @@ export function watchPages(page: any) {
   return { rows, stop() { for (const off of cleanup) { try { off(); } catch {} } pending.clear(); } };
 }
 
-export async function readAut(cdp: any, since: number) {
+export type RefererLookup = (item: {method: string; url: string; originPath: string; at: number}, until: number) => string;
+
+export async function readAut(cdp: any, since: number, referer?: RefererLookup) {
   try {
     const raw = await cdp.evaluateInAut(`(() => {
       window.dispatchEvent(new Event('keve:flush-diagnostics'));
@@ -84,6 +86,7 @@ export async function readAut(cdp: any, since: number) {
       } else {
         const api = route(item.url, item.originPath);
         if (api && /^[A-Z]{3,8}$/.test(item.method)) rows.push({ path, host, api, method: item.method,
+          referer: referer?.(item, item.at + Number(item.durationMs || 0)) || '',
           at: item.at, status: Number(item.status) || 0 });
       }
     }

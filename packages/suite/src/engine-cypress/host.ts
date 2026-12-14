@@ -1,3 +1,4 @@
+import { createRefererCapture } from './referer.js';
 /**
  * host — 把 Cypress 的 describe/it 适配成 KeveHost
  *
@@ -435,6 +436,10 @@ export function installCypressHost(): KeveHost {
           }
         };
 
+        const referers = createRefererCapture();
+        // Register in the Cypress queue, outside the async scene. Do not call
+        // reply/continue here: other route handlers must still receive the request.
+        cyChain().intercept({ url: '**', middleware: true }, referers.observe);
         const cookieChain = typeof cyChain().env === 'function'
           ? cyChain().env(['KEVE_SSO_COOKIES', 'KEVE_SSO_MODE'], { log: false })
           : cyChain().then(() => ({
@@ -498,7 +503,7 @@ export function installCypressHost(): KeveHost {
             // Agent Re-Act：fn 成功/失败都由同一个 Re-Act 循环判定（per-test 注册，避免跨用例污染）
             installGoalExplorer(engine, bridge);
 
-            const keveGoal = createCyKeveGoal(engine);
+            const keveGoal = createCyKeveGoal(engine, referers.lookup);
             const testInfo = {
               title: state.title,
               file: state.file,

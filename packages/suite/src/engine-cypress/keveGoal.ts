@@ -1,4 +1,4 @@
-import { readAut } from '../page-agent/page-evidence.js';
+import { readAut, type RefererLookup } from '../page-agent/page-evidence.js';
 /**
  * keveGoal — Cypress 版的唯一操作原语
  *
@@ -227,7 +227,7 @@ function appendGoalFailurePanelLine(order: number, detail: string): void {
   }
 }
 
-export function createCyKeveGoal(engine: CypressEngine): CyKeveGoal {
+export function createCyKeveGoal(engine: CypressEngine, referer?: RefererLookup): CyKeveGoal {
   return async (options, fn) => {
     const state = requireTestState();
     const startedEvidence = Date.now();
@@ -486,7 +486,7 @@ export function createCyKeveGoal(engine: CypressEngine): CyKeveGoal {
     } catch { /* 非关键 */ }
 
     const goalResultPayload = {
-      pageEvidence: await Promise.race([readAut(engine.rawPage(), startedEvidence),
+      pageEvidence: await Promise.race([readAut(engine.rawPage(), startedEvidence, referer),
         new Promise<[]>(resolve => setTimeout(() => resolve([]), 500))]),
       step: options.step,
       expected: options.expected,
