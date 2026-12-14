@@ -327,7 +327,8 @@ function buildNetworkDiagnostics(records: RawNetworkRecord[]): { diagnostics: Ne
       const url = new URL(String(record.url || ''));
       if (url.protocol !== 'http:' && url.protocol !== 'https:') continue;
       const host = url.hostname.toLowerCase();
-      if (new Set(['log-sdk.ksapisrv.com', 'techlink.corp.kuaishou.com', 'sso.corp.kuaishou.com', 'feedback.corp.kuaishou.com', 'product-studio.corp.kuaishou.com', 'wlog.kuaishou.com', 'web-trace.ksapisrv.com', 'datalith.corp.kuaishou.com', 'rc-datalith.corp.kuaishou.com', 'da-radar-plus-api.ksapisrv.com', 'mobile-device-info.corp.kuaishou.com', 'data-track.corp.kuaishou.com']).has(host)) continue;
+      if (new Set(['log-sdk.ksapisrv.com', 'techlink.corp.kuaishou.com', 'sso.corp.kuaishou.com', 'feedback.corp.kuaishou.com', 'product-studio.corp.kuaishou.com', 'wlog.kuaishou.com', 'web-trace.ksapisrv.com', 'datalith.corp.kuaishou.com', 'rc-datalith.corp.kuaishou.com', 'da-radar-plus-api.ksapisrv.com', 'mobile-device-info.corp.kuaishou.com', 'data-track.corp.kuaishou.com', 'hourglass.kuaishou.com', 'kconf.corp.kuaishou.com']).has(host)) continue;
+      if (/[/](static|assets|animations)[/].*[.]json$/i.test(url.pathname)) continue;
     } catch { /* keep relative/invalid records */ }
     const staticRes = record.isStatic ?? isStaticUrl(record.url);
     const status = record.status;
