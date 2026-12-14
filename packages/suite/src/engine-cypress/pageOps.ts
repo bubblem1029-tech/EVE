@@ -364,6 +364,32 @@ export function diagnosticsSource(): string {
   var MAX_RECORDS = 300;
   var browserRecords = [];
   var networkRecords = [];
+  var visits = [];
+  function originPath() {
+    try {
+      var hash = location.hash;
+      return location.origin + (hash.indexOf('#/') === 0 ? hash.slice(1).split(/[?#]/)[0] : location.pathname);
+    } catch (_) { return ''; }
+  }
+  function recordVisit(state) {
+    visits.push({originPath:originPath(), state:state, at:Date.now()});
+    if (visits.length > 100) visits.shift();
+    scheduleFlush();
+  }
+  window.addEventListener('load', function () { recordVisit('load'); });
+  ['hashchange','popstate'].forEach(function (name) {
+    window.addEventListener(name, function () { recordVisit('navigation'); });
+  });
+  ['pushState','replaceState'].forEach(function (name) {
+    try {
+      var original = history[name];
+      history[name] = function () {
+        var result = original.apply(this, arguments);
+        recordVisit('navigation');
+        return result;
+      };
+    } catch (_) {}
+  });
   var flushTimer = null;
   var lcpMs = 0;
   var longTaskCount = 0;
@@ -398,6 +424,7 @@ export function diagnosticsSource(): string {
       } catch (e) { /* 性能 API 缺失时忽略 */ }
       root.dataset.keveDiagnostics = JSON.stringify({
         browser: browserRecords,
+        visits: visits,
         network: networkRecords,
         page: page
       });
@@ -464,10 +491,12 @@ export function diagnosticsSource(): string {
       var url = typeof input === "string" ? input : (input && input.url) || "";
       var method = String((init && init.method) || (input && input.method) || "GET").toUpperCase();
       var startedAt = Date.now();
+      var sourcePath = originPath();
       var p = origFetch.apply(this, arguments);
       if (p && typeof p.then === "function") {
         p.then(function (res) {
           pushNetwork({
+            originPath: sourcePath,
             url: String(url),
             method: method,
             status: res && res.status,
@@ -477,6 +506,7 @@ export function diagnosticsSource(): string {
           return res;
         }, function (err) {
           pushNetwork({
+            originPath: sourcePath,
             url: String(url),
             method: method,
             status: 0,
@@ -503,9 +533,11 @@ export function diagnosticsSource(): string {
   };
   XMLHttpRequest.prototype.send = function () {
     var self = this;
+    var sourcePath = originPath();
     this.addEventListener("loadend", function () {
       var meta = self.__keveDiag || {};
       pushNetwork({
+        originPath: sourcePath,
         url: meta.url || "",
         method: meta.method || "GET",
         status: self.status,

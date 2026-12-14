@@ -198,6 +198,7 @@ export interface CaseReportItem {
   /** AI 观察到的诊断提示（如 disabled 按钮、SSO 重定向等） */
   diagnosticHint?: string;
   /** 运行诊断（性能 / 网络 / 浏览器错误 / 质量信号），用例级聚合 */
+  pageEvidence?: unknown[];
   diagnostics?: RuntimeDiagnostics;
 }
 
@@ -870,6 +871,7 @@ export async function generateReportData(opts: ReportDataOptions): Promise<any> 
       keveScreenshots: keveScreenshotsPaths,
       errorCategory: aiEntry?.errorCategory,
       diagnosticHint: aiEntry?.diagnosticHint,
+      pageEvidence: collectPageEvidence(result.attachments),
       diagnostics: aiEntry?.diagnostics,
     });
   }
@@ -967,3 +969,20 @@ export async function generateReportData(opts: ReportDataOptions): Promise<any> 
 }
 
 export { parseCaseIdFromTitle, extractAllSpecs, buildCaseResultMap, parseYamlSimple };
+
+
+export function collectPageEvidence(attachments: any[]) {
+  const rows: unknown[] = [];
+  for (const att of attachments || []) {
+    if (att.name !== 'keveGoalResult' || !att.body) continue;
+    try {
+      const goal = JSON.parse(decodeAttachmentBody(att.body));
+      if (!Array.isArray(goal.pageEvidence)) continue;
+      for (const event of goal.pageEvidence) {
+        if (rows.length >= 2000) return rows;
+        rows.push({ ...event, stepOrder: goal.order });
+      }
+    } catch { /* old or incomplete attachment */ }
+  }
+  return rows.length ? rows : undefined;
+}

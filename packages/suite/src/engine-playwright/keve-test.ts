@@ -1,3 +1,4 @@
+import { watchPages } from '../page-agent/page-evidence.js';
 /**
  * keve-test — Playwright test fixture: keveGoal (唯一操作原语)
  *
@@ -212,6 +213,7 @@ export const test = base.extend<KeveFixture>({
       };
 
       // Capture requests even when a deterministic fn skips Agent Re-Act.
+      const evidence = activeEvidence = watchPages(page);
       const goalNetworkRecords: any[] = [];
       const goalPendingRequests = new Map<any, any>();
       const onGoalRequest = (request: any) => {
@@ -556,6 +558,7 @@ export const test = base.extend<KeveFixture>({
           }),
           finalSnapshot: result.finalSnapshot ? String(result.finalSnapshot).slice(0, 500) : undefined,
           diagnosticHints,
+          pageEvidence: evidence.rows,
           diagnostics: (result as any).diagnostics,
           goalScreenshotBefore: goalScreenshotBefore || undefined,
           goalScreenshotAfter: goalScreenshotAfter || undefined,
@@ -588,7 +591,11 @@ export const test = base.extend<KeveFixture>({
       return fnResult;
     };
 
-    await use(keveGoalFn);
+    let activeEvidence: ReturnType<typeof watchPages> | undefined;
+    await use(async (options, fn) => {
+      try { return await keveGoalFn(options, fn); }
+      finally { activeEvidence?.stop(); activeEvidence = undefined; }
+    });
 
     // keveGoals attachment 已删除：step/expected/precondition/order 已合并进
     // keveGoalResult attachment，不再单独输出 keveGoals 附件

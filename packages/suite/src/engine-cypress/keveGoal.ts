@@ -1,3 +1,4 @@
+import { readAut } from '../page-agent/page-evidence.js';
 /**
  * keveGoal — Cypress 版的唯一操作原语
  *
@@ -229,6 +230,7 @@ function appendGoalFailurePanelLine(order: number, detail: string): void {
 export function createCyKeveGoal(engine: CypressEngine): CyKeveGoal {
   return async (options, fn) => {
     const state = requireTestState();
+    const startedEvidence = Date.now();
     const order = nextGoalOrder();
     const panelLog = openGoalPanelLog(order, options.step);
     const goalMeta: KeveGoalMeta = {
@@ -484,6 +486,8 @@ export function createCyKeveGoal(engine: CypressEngine): CyKeveGoal {
     } catch { /* 非关键 */ }
 
     const goalResultPayload = {
+      pageEvidence: await Promise.race([readAut(engine.rawPage(), startedEvidence),
+        new Promise<[]>(resolve => setTimeout(() => resolve([]), 500))]),
       step: options.step,
       expected: options.expected,
       precondition: options.precondition,
